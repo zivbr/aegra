@@ -650,24 +650,25 @@ class TestWaitForRun:
         # Should accept command parameter
         assert resp.status_code != 422
 
-    def test_wait_for_run_cannot_have_both_input_and_command(self):
-        """Test wait endpoint rejects both input and command"""
+    def test_wait_for_run_both_input_and_command_allowed(self):
+        """Test wait endpoint accepts both input and command (command wins)."""
         app = create_test_app(include_runs=True, include_threads=False)
 
         override_session_dependency(app, BasicSession)
         client = make_client(app)
 
-        resp = client.post(
-            "/threads/test-thread-123/runs/wait",
-            json={
-                "assistant_id": "asst-123",
-                "input": {"message": "test"},
-                "command": {"resume": "value"},
-            },
-        )
+        with patch("aegra_api.api.runs._get_session_maker", return_value=_make_session_maker(BasicSession())):
+            resp = client.post(
+                "/threads/test-thread-123/runs/wait",
+                json={
+                    "assistant_id": "asst-123",
+                    "input": {"message": "test"},
+                    "command": {"resume": "value"},
+                },
+            )
 
-        # Should reject having both
-        assert resp.status_code == 422
+        # Validation conflict is removed; request proceeds to assistant lookup
+        assert resp.status_code == 404
 
     def test_wait_for_run_resume_requires_interrupted_thread(self):
         """Test wait endpoint with resume command requires interrupted thread"""

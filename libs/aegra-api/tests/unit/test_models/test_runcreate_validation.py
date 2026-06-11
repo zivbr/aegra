@@ -31,6 +31,24 @@ class TestRunCreateValidation:
         with pytest.raises(ValueError, match="Must specify at least one of 'input', 'command', or 'checkpoint'"):
             RunCreate(assistant_id="agent")
 
+    def test_command_takes_precedence_and_drops_input(self):
+        """When both input and command are supplied, command wins and input is
+        dropped to match execution semantics (``run_executor._resolve_input``
+        ignores input when a command is set), rather than being rejected.
+
+        Clients such as the AG-UI runtime serialize full graph state as
+        ``input`` on every resume that also carries a ``command``; rejecting
+        the combination would 422 an otherwise valid resume.
+        """
+        run_create = RunCreate(
+            assistant_id="agent",
+            input={"messages": [{"role": "user", "content": "hi"}]},
+            command={"resume": "value"},
+        )
+
+        assert run_create.input is None
+        assert run_create.command == {"resume": "value"}
+
 
 class TestRunCreateMetadataValidation:
     """Tests for ``RunCreate.metadata`` shape enforcement.

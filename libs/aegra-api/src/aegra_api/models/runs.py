@@ -126,14 +126,16 @@ class RunCreate(BaseModel):
         return metadata
 
     @model_validator(mode="after")
-    def validate_input_command_exclusivity(self) -> Self:
-        """Ensure input and command are mutually exclusive."""
-        # Empty input dict alongside command: drop it for frontend compatibility.
-        if self.input is not None and self.command is not None:
-            if self.input == {}:
-                self.input = None
-            else:
-                raise ValueError("Cannot specify both 'input' and 'command' - they are mutually exclusive")
+    def apply_command_input_precedence(self) -> Self:
+        """Command wins over input; require at least one input source.
+
+        When both are present, drop ``input`` to match execution semantics
+        (``run_executor._resolve_input`` ignores it when a command is set)
+        instead of rejecting — clients like the AG-UI runtime send full state
+        as ``input`` on every resume that also carries a ``command``.
+        """
+        if self.command is not None:
+            self.input = None
         # Checkpoint-only resume keeps input=None so Pregel resumes from next=[...]
         # instead of restarting from __start__ with an empty input.
         if self.input is None and self.command is None and self.checkpoint is None:

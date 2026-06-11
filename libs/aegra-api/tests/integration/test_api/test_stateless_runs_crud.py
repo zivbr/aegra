@@ -84,21 +84,46 @@ class TestStatelessWaitForRun:
         resp = client.post("/runs/wait", json={"assistant_id": "asst-123"})
         assert resp.status_code == 422
 
-    def test_validation_error_both_input_and_command(self) -> None:
-        """Providing both input and command → 422."""
+    def test_both_input_and_command_accepted(self) -> None:
+        """Both input and command → accepted (command wins, input dropped).
+
+        The combination is no longer a validation error: ``command`` takes
+        precedence and ``input`` is dropped to match execution semantics, so
+        the request proceeds past validation to assistant resolution (404 here
+        for the missing assistant) instead of 422.
+        """
         app = create_test_app(include_runs=True, include_threads=False)
-        override_session_dependency(app, BasicSession)
+
+        class Session(DummySessionBase):
+            async def scalar(self, _stmt: object) -> None:
+                return None
+
+        session_instance = Session()
+        ctx = MagicMock()
+        ctx.__aenter__ = AsyncMock(return_value=session_instance)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+        mock_maker = MagicMock(return_value=ctx)
+
+        override_session_dependency(app, Session)
         client = make_client(app)
 
-        resp = client.post(
-            "/runs/wait",
-            json={
-                "assistant_id": "asst-123",
-                "input": {"msg": "hi"},
-                "command": {"resume": "value"},
-            },
-        )
-        assert resp.status_code == 422
+        with (
+            patch("aegra_api.api.runs._get_session_maker", return_value=mock_maker),
+            patch("aegra_api.services.run_preparation.get_langgraph_service") as mock_service,
+            patch("aegra_api.api.stateless_runs.delete_thread_by_id", new_callable=AsyncMock),
+        ):
+            mock_service.return_value.list_graphs.return_value = ["test-graph"]
+
+            resp = client.post(
+                "/runs/wait",
+                json={
+                    "assistant_id": "nonexistent",
+                    "input": {"msg": "hi"},
+                    "command": {"resume": "value"},
+                },
+            )
+        assert resp.status_code != 422
+        assert resp.status_code == 404
 
     def test_assistant_not_found(self) -> None:
         """Non-existent assistant → 404."""

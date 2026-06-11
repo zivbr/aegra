@@ -52,20 +52,18 @@ async def test_human_in_loop_interrupt_resume_e2e():
     elog("Threads.create", thread)
     thread_id = thread["thread_id"]
 
-    # Test validation: input + command should fail
-    try:
-        await client.runs.create(
-            thread_id=thread_id,
-            assistant_id=assistant_id,
-            input={"messages": [{"role": "user", "content": "Hello"}]},
-            command={"update": {"test": "value"}},
-        )
-        raise AssertionError("Expected validation error for input + command")
-    except Exception as e:
-        elog(
-            "✅ Validation works",
-            {"error_contains": "422" in str(e) or "validation" in str(e).lower()},
-        )
+    # input + command together is accepted: command wins, input is dropped to
+    # match execution semantics. Use a throwaway thread so this probe does not
+    # disturb the HITL flow below.
+    probe_thread = await client.threads.create()
+    probe_run = await client.runs.create(
+        thread_id=probe_thread["thread_id"],
+        assistant_id=assistant_id,
+        input={"messages": [{"role": "user", "content": "Hello"}]},
+        command={"update": {"test": "value"}},
+    )
+    elog("✅ input+command accepted (command wins)", probe_run)
+    assert "run_id" in probe_run
 
     # Create run that triggers tool usage (requires approval in agent_hitl)
     run = await client.runs.create(
